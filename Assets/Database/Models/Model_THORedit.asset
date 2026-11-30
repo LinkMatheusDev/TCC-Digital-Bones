@@ -13,10 +13,15 @@ MonoBehaviour:
   m_Name: Model_THORedit
   m_EditorClassIdentifier: Assembly-CSharp::AnatomyModelDefinition
   modelId: thor_edit
-  displayName: THORedit
-  species: 
-  bone: Não documentada
-  description: "A estrutura anatômica e a espécie deste modelo ainda não estão documentadas no catálogo."
+  displayName: "Membro p\xE9lvico \u2013 regi\xE3o distal"
+  species: Canis lupus familiaris
+  bone: "T\xEDbia, f\xEDbula, tarso e metatarso."
+  description: "Modelos 3D dos ossos do membro p\xE9lvico \u2013 regi\xE3o distal.
+    Conjunto de estruturas \xF3sseas do membro p\xE9lvico do c\xE3o, composto pela
+    t\xEDbia, f\xEDbula, ossos do tarso e metatarsos. Participa da sustenta\xE7\xE3o
+    do peso corporal, da locomo\xE7\xE3o e da distribui\xE7\xE3o de for\xE7as durante
+    os movimentos. A esp\xE9cie deste esp\xE9cime \xE9 a Canis lupus familiaris,
+    o c\xE3o dom\xE9stico. "
   modelPrefab: {fileID: 2108923973834349104, guid: b901dec4b340def41a440622b1af55b0, type: 3}
   physicalDimensionsMillimeters: {x: 0, y: 0, z: 0}
   sourceStudyId: 

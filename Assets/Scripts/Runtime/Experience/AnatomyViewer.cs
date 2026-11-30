@@ -2,7 +2,6 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
-using UnityEngine.XR;
 
 public sealed class AnatomyViewer : MonoBehaviour
 {
@@ -15,9 +14,6 @@ public sealed class AnatomyViewer : MonoBehaviour
 
     private AnatomicalPart[] parts = new AnatomicalPart[0];
     private AnatomicalPart selectedPart;
-
-    private InputDevice rightController;
-    private InputDevice leftController;
 
     private Vector3 initialScale;
     private Quaternion initialRotation;
@@ -323,40 +319,30 @@ public sealed class AnatomyViewer : MonoBehaviour
     }
 
     // ==========================================
-    // CONTROLES META QUEST 3
+    // CONTROLES META QUEST - META XR OVRINPUT
     // ==========================================
 
     private void HandleControllerInput()
     {
-        if (!rightController.isValid)
-        {
-            rightController =
-                InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
-        }
-
-        if (!leftController.isValid)
-        {
-            leftController =
-                InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
-        }
-
         // --------------------------------------
         // CONTROLE ESQUERDO
-        // Analógico esquerdo + gatilho:
-        // movimentar o modelo.
+        // Analógico + gatilho: movimentar modelo.
+        // X: isolamento.
         // --------------------------------------
 
-        bool leftTriggerPressed =
-            leftController.TryGetFeatureValue(
-                CommonUsages.triggerButton,
-                out bool leftTrigger) && leftTrigger;
+        float leftTrigger = OVRInput.Get(
+            OVRInput.Axis1D.PrimaryIndexTrigger,
+            OVRInput.Controller.LTouch
+        );
+
+        Vector2 leftStick = OVRInput.Get(
+            OVRInput.Axis2D.PrimaryThumbstick,
+            OVRInput.Controller.LTouch
+        );
 
         if (modelRoot != null &&
-            leftTriggerPressed &&
+            leftTrigger > 0.75f &&
             !controllerDragging &&
-            leftController.TryGetFeatureValue(
-                CommonUsages.primary2DAxis,
-                out Vector2 leftStick) &&
             leftStick.sqrMagnitude > 0.01f)
         {
             Vector3 right =
@@ -377,11 +363,10 @@ public sealed class AnatomyViewer : MonoBehaviour
             modelRoot.position += movement;
         }
 
-        // X esquerdo: isolamento.
-        bool leftPrimaryPressed =
-            leftController.TryGetFeatureValue(
-                CommonUsages.primaryButton,
-                out bool leftPrimary) && leftPrimary;
+        bool leftPrimaryPressed = OVRInput.Get(
+            OVRInput.Button.Three,
+            OVRInput.Controller.LTouch
+        );
 
         if (leftPrimaryPressed && !previousLeftPrimary)
         {
@@ -392,17 +377,22 @@ public sealed class AnatomyViewer : MonoBehaviour
 
         // --------------------------------------
         // CONTROLE DIREITO
-        // A: selecionar e interagir com a interface.
+        // Gatilho: seleção e interação.
+        // A: seleção e interação.
         // B: dissecação.
         // --------------------------------------
 
-        bool triggerPressed =
-            rightController.TryGetFeatureValue(
-                CommonUsages.triggerButton,
-                out bool triggerButton) && triggerButton;
+        float rightTrigger = OVRInput.Get(
+            OVRInput.Axis1D.PrimaryIndexTrigger,
+            OVRInput.Controller.RTouch
+        );
+
+        bool triggerPressed = rightTrigger > 0.75f;
 
         if (triggerPressed && !previousTrigger &&
-            TryGetControllerRay(rightController, out Ray controllerRay))
+            TryGetControllerRay(
+                OVRInput.Controller.RTouch,
+                out Ray controllerRay))
         {
             if (hudController == null ||
                 !hudController.TryHandleControllerRay(controllerRay))
@@ -413,14 +403,16 @@ public sealed class AnatomyViewer : MonoBehaviour
 
         previousTrigger = triggerPressed;
 
-        // A direito: selecionar e interagir com o menu.
-        bool rightPrimaryPressed =
-            rightController.TryGetFeatureValue(
-                CommonUsages.primaryButton,
-                out bool rightPrimary) && rightPrimary;
+        // A direito.
+        bool rightPrimaryPressed = OVRInput.Get(
+            OVRInput.Button.One,
+            OVRInput.Controller.RTouch
+        );
 
         if (rightPrimaryPressed && !previousRightPrimary &&
-            TryGetControllerRay(rightController, out Ray selectionRay))
+            TryGetControllerRay(
+                OVRInput.Controller.RTouch,
+                out Ray selectionRay))
         {
             if (hudController == null ||
                 !hudController.TryHandleControllerRay(selectionRay))
@@ -431,11 +423,11 @@ public sealed class AnatomyViewer : MonoBehaviour
 
         previousRightPrimary = rightPrimaryPressed;
 
-        // B direito: dissecação.
-        bool rightSecondaryPressed =
-            rightController.TryGetFeatureValue(
-                CommonUsages.secondaryButton,
-                out bool rightSecondary) && rightSecondary;
+        // B direito.
+        bool rightSecondaryPressed = OVRInput.Get(
+            OVRInput.Button.Two,
+            OVRInput.Controller.RTouch
+        );
 
         if (rightSecondaryPressed && !previousRightSecondary)
         {
@@ -446,32 +438,27 @@ public sealed class AnatomyViewer : MonoBehaviour
 
         // --------------------------------------
         // ANALÓGICO DIREITO
-        // Sem gatilho: rotacionar.
-        // Com gatilho: aproximar/afastar.
+        // Sem gatilho: rotação.
+        // Com gatilho: zoom.
         // --------------------------------------
 
-        bool rightTriggerPressed =
-            rightController.TryGetFeatureValue(
-                CommonUsages.triggerButton,
-                out bool rightTrigger) && rightTrigger;
+        Vector2 rightStick = OVRInput.Get(
+            OVRInput.Axis2D.PrimaryThumbstick,
+            OVRInput.Controller.RTouch
+        );
 
         if (modelRoot != null &&
             !controllerDragging &&
-            rightController.TryGetFeatureValue(
-                CommonUsages.primary2DAxis,
-                out Vector2 rightStick) &&
             rightStick.sqrMagnitude > 0.01f)
         {
-            if (rightTriggerPressed)
+            if (triggerPressed)
             {
-                // Zoom pelo eixo vertical.
                 ScaleModel(
                     rightStick.y * 1.5f * Time.deltaTime
                 );
             }
             else
             {
-                // Rotação pelo analógico direito.
                 modelRoot.Rotate(
                     Vector3.up,
                     -rightStick.x * 90f * Time.deltaTime,
@@ -488,38 +475,40 @@ public sealed class AnatomyViewer : MonoBehaviour
     }
 
     // ==========================================
-    // RAY DOS CONTROLES
+    // RAY DOS CONTROLES META XR
     // ==========================================
 
     private bool TryGetControllerRay(
-        InputDevice controller,
+        OVRInput.Controller controller,
         out Ray controllerRay)
     {
-        if (controller.TryGetFeatureValue(
-                CommonUsages.devicePosition,
-                out Vector3 position) &&
-            controller.TryGetFeatureValue(
-                CommonUsages.deviceRotation,
-                out Quaternion rotation))
+        Vector3 position =
+            OVRInput.GetLocalControllerPosition(controller);
+
+        Quaternion rotation =
+            OVRInput.GetLocalControllerRotation(controller);
+
+        Vector3 worldPosition = trackingOrigin != null
+            ? trackingOrigin.TransformPoint(position)
+            : position;
+
+        Quaternion worldRotation = trackingOrigin != null
+            ? trackingOrigin.rotation * rotation
+            : rotation;
+
+        if (rotation == Quaternion.identity &&
+            position == Vector3.zero)
         {
-            Vector3 worldPosition = trackingOrigin != null
-                ? trackingOrigin.TransformPoint(position)
-                : position;
-
-            Quaternion worldRotation = trackingOrigin != null
-                ? trackingOrigin.rotation * rotation
-                : rotation;
-
-            controllerRay = new Ray(
-                worldPosition,
-                worldRotation * Vector3.forward
-            );
-
-            return true;
+            controllerRay = default;
+            return false;
         }
 
-        controllerRay = default;
-        return false;
+        controllerRay = new Ray(
+            worldPosition,
+            worldRotation * Vector3.forward
+        );
+
+        return true;
     }
 
     // ==========================================

@@ -2,6 +2,8 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using TMPro;
+using UnityEngine.XR;
 using System.Collections.Generic;
 
 [DefaultExecutionOrder(200)]
@@ -43,30 +45,34 @@ public sealed class AnatomyHudController : MonoBehaviour
     private GameObject menuToggleButton;
     private GameObject staticCardBackButton;
 
-    private Text toggleLabel;
+    private TextMeshProUGUI toggleLabel;
 
-    private Text modelNameText;
-    private Text speciesText;
-    private Text boneText;
-    private Text descriptionText;
+    private TextMeshProUGUI modelNameText;
+    private TextMeshProUGUI speciesText;
+    private TextMeshProUGUI boneText;
+    private TextMeshProUGUI descriptionText;
+
+    // Diagnóstico temporário dos controles Meta Quest.
+    private TextMeshProUGUI controllerDiagnosticsText;
+    private OVRManager ovrManager;
 
     // Balão informativo 3D.
     private Canvas infoBubbleCanvas;
     private GameObject infoBubbleObject;
 
-    private Text bubbleNameText;
-    private Text bubbleSpeciesText;
-    private Text bubbleBoneText;
-    private Text bubbleDescriptionText;
+    private TextMeshProUGUI bubbleNameText;
+    private TextMeshProUGUI bubbleSpeciesText;
+    private TextMeshProUGUI bubbleBoneText;
+    private TextMeshProUGUI bubbleDescriptionText;
 
     // Conteúdo do card estático.
-    private Text staticNameText;
-    private Text staticSpeciesText;
-    private Text staticBoneText;
-    private Text staticDescriptionText;
+    private TextMeshProUGUI staticNameText;
+    private TextMeshProUGUI staticSpeciesText;
+    private TextMeshProUGUI staticBoneText;
+    private TextMeshProUGUI staticDescriptionText;
 
     private Sprite panelSprite;
-    private Font interfaceFont;
+    private TMP_FontAsset interfaceFont;
 
     private bool menuVisible = true;
     private bool hasSelectedModel;
@@ -84,6 +90,11 @@ public sealed class AnatomyHudController : MonoBehaviour
 
     private void Start()
     {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // Aumenta a resolução de renderização do Quest.
+        XRSettings.eyeTextureResolutionScale = 1.1f;
+#endif
+
         if (viewer == null)
         {
             Debug.LogError(
@@ -126,6 +137,12 @@ public sealed class AnatomyHudController : MonoBehaviour
         DisableLegacyCanvases();
 
         CreateInterface(hudCamera);
+
+        if (!enabled)
+        {
+            return;
+        }
+
         CreateInfoBubble();
         CreateStaticInfoCard();
         PopulateModelButtons();
@@ -137,6 +154,7 @@ public sealed class AnatomyHudController : MonoBehaviour
     private void Update()
     {
         UpdateInfoBubble();
+        UpdateControllerDiagnostics();
     }
 
     // =========================================================
@@ -159,8 +177,26 @@ public sealed class AnatomyHudController : MonoBehaviour
 
     private void CreateInterface(Camera hudCamera)
     {
-        interfaceFont =
-            Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        // Carrega a fonte padrão SDF do TextMeshPro.
+        interfaceFont = TMP_Settings.defaultFontAsset;
+
+        if (interfaceFont == null)
+        {
+            interfaceFont = Resources.Load<TMP_FontAsset>(
+                "Fonts & Materials/LiberationSans SDF"
+            );
+        }
+
+        if (interfaceFont == null)
+        {
+            Debug.LogError(
+                "Não foi possível encontrar a fonte padrão do TextMeshPro. " +
+                "Verifique se os TMP Essential Resources foram importados."
+            );
+
+            enabled = false;
+            return;
+        }
 
         panelSprite =
             Resources.GetBuiltinResource<Sprite>("UI/Skin/UISprite.psd");
@@ -200,10 +236,35 @@ public sealed class AnatomyHudController : MonoBehaviour
 
         scaler.matchWidthOrHeight = 0.5f;
 
+        // Mantém a densidade dinâmica do Canvas World Space.
+        scaler.dynamicPixelsPerUnit = 5f;
+
         RectTransform canvasRect =
             canvasObject.GetComponent<RectTransform>();
 
         canvasRect.sizeDelta = scaler.referenceResolution;
+
+        // Painel temporário de diagnóstico dos controles.
+        RectTransform diagnosticsPanel = CreatePanel(
+            canvasRect,
+            "Quest Controller Diagnostics",
+            new Vector2(850f, -28f),
+            new Vector2(400f, 142f),
+            PanelColor
+        );
+
+        controllerDiagnosticsText = CreateText(
+            diagnosticsPanel,
+            "META QUEST - DIAGNÓSTICO\nAguardando leitura...",
+            12,
+            FontStyle.Normal,
+            PrimaryTextColor,
+            new Vector2(14f, -10f),
+            new Vector2(372f, 124f),
+            TextAnchor.UpperLeft
+        );
+
+        ovrManager = FindObjectOfType<OVRManager>();
 
         // Painel principal.
         modelPanel = CreatePanel(
@@ -457,17 +518,6 @@ public sealed class AnatomyHudController : MonoBehaviour
             TextAnchor.UpperLeft
         );
 
-        CreateText(
-            canvasRect,
-            "R restaura  •  botão direito do mouse gira",
-            12,
-            FontStyle.Normal,
-            SecondaryTextColor,
-            new Vector2(28f, -674f),
-            new Vector2(500f, 26f),
-            TextAnchor.MiddleLeft
-        );
-
         detailsPanel.SetActive(false);
     }
 
@@ -515,6 +565,66 @@ public sealed class AnatomyHudController : MonoBehaviour
             cardsTabButton.GetComponent<Image>().color =
                 showCards ? AccentColor : ButtonColor;
         }
+    }
+
+    // =========================================================
+    // DIAGNÓSTICO DOS CONTROLES META QUEST
+    // =========================================================
+
+    private void UpdateControllerDiagnostics()
+    {
+        if (controllerDiagnosticsText == null)
+        {
+            return;
+        }
+
+        if (ovrManager == null)
+        {
+            ovrManager = FindObjectOfType<OVRManager>();
+        }
+
+        OVRInput.Controller connected =
+            OVRInput.GetConnectedControllers();
+
+        bool leftConnected =
+            (connected & OVRInput.Controller.LTouch) !=
+            OVRInput.Controller.None;
+
+        bool rightConnected =
+            (connected & OVRInput.Controller.RTouch) !=
+            OVRInput.Controller.None;
+
+        Vector2 leftStick = OVRInput.Get(
+            OVRInput.Axis2D.PrimaryThumbstick,
+            OVRInput.Controller.LTouch
+        );
+
+        Vector2 rightStick = OVRInput.Get(
+            OVRInput.Axis2D.PrimaryThumbstick,
+            OVRInput.Controller.RTouch
+        );
+
+        float leftTrigger = OVRInput.Get(
+            OVRInput.Axis1D.PrimaryIndexTrigger,
+            OVRInput.Controller.LTouch
+        );
+
+        float rightTrigger = OVRInput.Get(
+            OVRInput.Axis1D.PrimaryIndexTrigger,
+            OVRInput.Controller.RTouch
+        );
+
+        controllerDiagnosticsText.text =
+            "<b>META QUEST - DIAGNÓSTICO</b>\n" +
+            "OVRManager: " +
+            (ovrManager != null ? "PRESENTE" : "AUSENTE") + "\n" +
+            "Controle esquerdo: " +
+            (leftConnected ? "CONECTADO" : "NÃO DETECTADO") + "\n" +
+            "Controle direito: " +
+            (rightConnected ? "CONECTADO" : "NÃO DETECTADO") + "\n" +
+            $"Analógico E: X {leftStick.x:F2} | Y {leftStick.y:F2}\n" +
+            $"Analógico D: X {rightStick.x:F2} | Y {rightStick.y:F2}\n" +
+            $"Gatilhos: E {leftTrigger:F2} | D {rightTrigger:F2}";
     }
 
     // =========================================================
@@ -1393,7 +1503,11 @@ public sealed class AnatomyHudController : MonoBehaviour
         return rect;
     }
 
-    private Text CreateText(
+    // =========================================================
+    // TEXTO COM TEXTMESHPRO
+    // =========================================================
+
+    private TextMeshProUGUI CreateText(
         Transform parent,
         string initialText,
         int fontSize,
@@ -1408,7 +1522,7 @@ public sealed class AnatomyHudController : MonoBehaviour
                 ? "Text"
                 : initialText,
             typeof(RectTransform),
-            typeof(Text)
+            typeof(TextMeshProUGUI)
         );
 
         textObject.transform.SetParent(parent, false);
@@ -1418,20 +1532,63 @@ public sealed class AnatomyHudController : MonoBehaviour
 
         SetTopLeftRect(rect, position, size);
 
-        Text text = textObject.GetComponent<Text>();
+        TextMeshProUGUI text =
+            textObject.GetComponent<TextMeshProUGUI>();
 
         text.font = interfaceFont;
         text.fontSize = fontSize;
-        text.fontStyle = fontStyle;
-        text.alignment = alignment;
+
+        text.fontStyle =
+            fontStyle == FontStyle.Bold
+                ? FontStyles.Bold
+                : FontStyles.Normal;
+
+        text.alignment = ConvertAlignment(alignment);
         text.color = color;
         text.text = initialText;
 
-        text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
+        text.enableWordWrapping = true;
+        text.overflowMode = TextOverflowModes.Truncate;
         text.raycastTarget = false;
 
         return text;
+    }
+
+    private static TextAlignmentOptions ConvertAlignment(
+        TextAnchor alignment)
+    {
+        switch (alignment)
+        {
+            case TextAnchor.UpperLeft:
+                return TextAlignmentOptions.TopLeft;
+
+            case TextAnchor.UpperCenter:
+                return TextAlignmentOptions.Top;
+
+            case TextAnchor.UpperRight:
+                return TextAlignmentOptions.TopRight;
+
+            case TextAnchor.MiddleLeft:
+                return TextAlignmentOptions.MidlineLeft;
+
+            case TextAnchor.MiddleCenter:
+                return TextAlignmentOptions.Midline;
+
+            case TextAnchor.MiddleRight:
+                return TextAlignmentOptions.MidlineRight;
+
+            case TextAnchor.LowerLeft:
+                return TextAlignmentOptions.BottomLeft;
+
+            case TextAnchor.LowerCenter:
+                return TextAlignmentOptions.Bottom;
+
+            case TextAnchor.LowerRight:
+                return TextAlignmentOptions.BottomRight;
+
+            default:
+                return TextAlignmentOptions.Midline;
+        }
     }
 
     private static void SetTopLeftRect(
