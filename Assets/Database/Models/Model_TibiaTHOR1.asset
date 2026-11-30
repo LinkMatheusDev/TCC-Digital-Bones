@@ -13,10 +13,13 @@ MonoBehaviour:
   m_Name: Model_TibiaTHOR1
   m_EditorClassIdentifier: Assembly-CSharp::AnatomyModelDefinition
   modelId: tibia_thor_1
-  displayName: TibiaTHOR1
-  species: 
-  bone: 
-  description: 
+  displayName: "T\xEDbia"
+  species: Canis lupus familiaris
+  bone: "T\xEDbia"
+  description: "Modelo 3D da t\xEDbia. Osso longo localizado na por\xE7\xE3o medial
+    da perna, entre o f\xEAmur e os ossos do tarso. Atua na sustenta\xE7\xE3o do
+    peso corporal e participa das articula\xE7\xF5es do joelho e do tarso. A esp\xE9cie
+    deste esp\xE9cime \xE9 a Canis lupus familiaris, o c\xE3o dom\xE9stico."
   modelPrefab: {fileID: 7075749369765388161, guid: ce5a0076e4e0dfc44977f216ca621f87, type: 3}
   physicalDimensionsMillimeters: {x: 0, y: 0, z: 0}
   sourceStudyId: 

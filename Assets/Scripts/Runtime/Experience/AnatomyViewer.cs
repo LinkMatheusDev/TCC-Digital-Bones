@@ -1,7 +1,7 @@
 
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
-using UnityEngine.XR;
 
 public sealed class AnatomyViewer : MonoBehaviour
 {
@@ -15,21 +15,44 @@ public sealed class AnatomyViewer : MonoBehaviour
     private AnatomicalPart[] parts = new AnatomicalPart[0];
     private AnatomicalPart selectedPart;
 
-    private InputDevice rightController;
-    private InputDevice leftController;
-    private InputDevice headDevice;
-
     private Vector3 initialScale;
     private Quaternion initialRotation;
+    private Vector3 initialPosition;
+
     private Vector3 previousMousePosition;
 
     private float zoomFactor = 1f;
 
+    private bool mouseDragging;
+    private bool controllerDragging;
+
+    private Plane dragPlane;
+    private Vector3 dragOffset;
+
     private bool dissected;
     private bool isolated;
+
     private bool previousTrigger;
     private bool previousRightPrimary;
+    private bool previousRightSecondary;
     private bool previousLeftPrimary;
+
+    private AnatomyHudController hudController;
+
+    public Camera ViewerCamera => viewerCamera;
+
+    public bool IsManipulating =>
+        mouseDragging || controllerDragging;
+
+    private void Awake()
+    {
+        hudController = GetComponent<AnatomyHudController>();
+
+        if (hudController == null)
+        {
+            hudController = gameObject.AddComponent<AnatomyHudController>();
+        }
+    }
 
     public void Configure(
         Transform root,
@@ -66,7 +89,6 @@ public sealed class AnatomyViewer : MonoBehaviour
         }
     }
 
-    // Recebe o container que contém o modelo carregado.
     public void SetModelRoot(Transform root)
     {
         if (selectedPart != null)
@@ -85,11 +107,15 @@ public sealed class AnatomyViewer : MonoBehaviour
         {
             initialScale = modelRoot.localScale;
             initialRotation = modelRoot.localRotation;
+            initialPosition = modelRoot.localPosition;
         }
 
         zoomFactor = 1f;
         dissected = false;
         isolated = false;
+
+        mouseDragging = false;
+        controllerDragging = false;
 
         if (parts.Length > 0)
         {
@@ -104,45 +130,57 @@ public sealed class AnatomyViewer : MonoBehaviour
 
     private void Update()
     {
-        HandleHeadTracking();
         HandleDesktopInput();
         HandleControllerInput();
     }
 
-    private void HandleHeadTracking()
-    {
-        if (!headDevice.isValid)
-        {
-            headDevice = InputDevices.GetDeviceAtXRNode(XRNode.Head);
-        }
-
-        if (viewerCamera != null &&
-            headDevice.TryGetFeatureValue(
-                CommonUsages.devicePosition,
-                out Vector3 headPosition) &&
-            headDevice.TryGetFeatureValue(
-                CommonUsages.deviceRotation,
-                out Quaternion headRotation))
-        {
-            viewerCamera.transform.localPosition = headPosition;
-            viewerCamera.transform.localRotation = headRotation;
-        }
-    }
+    // ==========================================
+    // CONTROLES DO MOUSE
+    // ==========================================
 
     private void HandleDesktopInput()
     {
         if (viewerCamera == null || modelRoot == null)
             return;
 
-        // Selecionar uma estrutura com o botão esquerdo.
         if (Input.GetMouseButtonDown(0))
         {
-            SelectFromRay(
-                viewerCamera.ScreenPointToRay(Input.mousePosition)
-            );
+            bool overUI = EventSystem.current != null &&
+                          EventSystem.current.IsPointerOverGameObject();
+
+            if (!overUI)
+            {
+                Ray ray = viewerCamera.ScreenPointToRay(
+                    Input.mousePosition
+                );
+
+                if (TryGetModelBounds(ray, out Vector3 hitPoint))
+                {
+                    BeginDrag(
+                        ray,
+                        hitPoint,
+                        viewerCamera.transform.forward
+                    );
+
+                    mouseDragging = true;
+                }
+            }
         }
 
-        // Rotacionar segurando o botão direito.
+        if (mouseDragging && Input.GetMouseButton(0))
+        {
+            Ray ray = viewerCamera.ScreenPointToRay(
+                Input.mousePosition
+            );
+
+            UpdateDrag(ray);
+        }
+
+        if (Input.GetMouseButtonUp(0))
+        {
+            mouseDragging = false;
+        }
+
         if (Input.GetMouseButtonDown(1))
         {
             previousMousePosition = Input.mousePosition;
@@ -168,7 +206,6 @@ public sealed class AnatomyViewer : MonoBehaviour
             previousMousePosition = Input.mousePosition;
         }
 
-        // Zoom pela roda do mouse.
         float scroll = Input.mouseScrollDelta.y;
 
         if (Mathf.Abs(scroll) > 0.01f)
@@ -176,7 +213,6 @@ public sealed class AnatomyViewer : MonoBehaviour
             ScaleModel(scroll * 0.12f);
         }
 
-        // Teclas alternativas para testar o zoom.
         if (Input.GetKeyDown(KeyCode.Equals) ||
             Input.GetKeyDown(KeyCode.KeypadPlus))
         {
@@ -214,49 +250,123 @@ public sealed class AnatomyViewer : MonoBehaviour
         }
     }
 
+    // ==========================================
+    // DETECÇÃO DO MODELO
+    // ==========================================
+
+    private bool TryGetModelBounds(
+        Ray ray,
+        out Vector3 hitPoint)
+    {
+        hitPoint = Vector3.zero;
+
+        if (modelRoot == null)
+            return false;
+
+        Renderer[] renderers =
+            modelRoot.GetComponentsInChildren<Renderer>(true);
+
+        if (renderers.Length == 0)
+            return false;
+
+        Bounds modelBounds = renderers[0].bounds;
+
+        for (int i = 1; i < renderers.Length; i++)
+        {
+            modelBounds.Encapsulate(renderers[i].bounds);
+        }
+
+        if (modelBounds.IntersectRay(ray, out float distance))
+        {
+            hitPoint = ray.GetPoint(distance);
+            return true;
+        }
+
+        return false;
+    }
+
+    // ==========================================
+    // MOVIMENTAÇÃO
+    // ==========================================
+
+    private void BeginDrag(
+        Ray ray,
+        Vector3 hitPoint,
+        Vector3 planeNormal)
+    {
+        if (modelRoot == null)
+            return;
+
+        dragPlane = new Plane(
+            planeNormal.normalized,
+            hitPoint
+        );
+
+        dragOffset = modelRoot.position - hitPoint;
+    }
+
+    private void UpdateDrag(Ray ray)
+    {
+        if (modelRoot == null)
+            return;
+
+        if (dragPlane.Raycast(ray, out float distance))
+        {
+            Vector3 targetPoint = ray.GetPoint(distance);
+
+            modelRoot.position = targetPoint + dragOffset;
+        }
+    }
+
+    // ==========================================
+    // CONTROLES META QUEST - META XR OVRINPUT
+    // ==========================================
+
     private void HandleControllerInput()
     {
-        if (!rightController.isValid)
+        // --------------------------------------
+        // CONTROLE ESQUERDO
+        // Analógico + gatilho: movimentar modelo.
+        // X: isolamento.
+        // --------------------------------------
+
+        float leftTrigger = OVRInput.Get(
+            OVRInput.Axis1D.PrimaryIndexTrigger,
+            OVRInput.Controller.LTouch
+        );
+
+        Vector2 leftStick = OVRInput.Get(
+            OVRInput.Axis2D.PrimaryThumbstick,
+            OVRInput.Controller.LTouch
+        );
+
+        if (modelRoot != null &&
+            leftTrigger > 0.75f &&
+            !controllerDragging &&
+            leftStick.sqrMagnitude > 0.01f)
         {
-            rightController =
-                InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+            Vector3 right =
+                viewerCamera != null
+                    ? viewerCamera.transform.right
+                    : Vector3.right;
+
+            Vector3 up =
+                viewerCamera != null
+                    ? viewerCamera.transform.up
+                    : Vector3.up;
+
+            Vector3 movement =
+                (right * leftStick.x + up * leftStick.y)
+                * 0.6f
+                * Time.deltaTime;
+
+            modelRoot.position += movement;
         }
 
-        if (!leftController.isValid)
-        {
-            leftController =
-                InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
-        }
-
-        bool triggerPressed =
-            rightController.TryGetFeatureValue(
-                CommonUsages.triggerButton,
-                out bool triggerButton) && triggerButton;
-
-        if (triggerPressed && !previousTrigger &&
-            TryGetControllerRay(rightController, out Ray controllerRay))
-        {
-            SelectFromRay(controllerRay);
-        }
-
-        previousTrigger = triggerPressed;
-
-        bool rightPrimaryPressed =
-            rightController.TryGetFeatureValue(
-                CommonUsages.primaryButton,
-                out bool rightPrimary) && rightPrimary;
-
-        if (rightPrimaryPressed && !previousRightPrimary)
-        {
-            ToggleDissection();
-        }
-
-        previousRightPrimary = rightPrimaryPressed;
-
-        bool leftPrimaryPressed =
-            leftController.TryGetFeatureValue(
-                CommonUsages.primaryButton,
-                out bool leftPrimary) && leftPrimary;
+        bool leftPrimaryPressed = OVRInput.Get(
+            OVRInput.Button.Three,
+            OVRInput.Controller.LTouch
+        );
 
         if (leftPrimaryPressed && !previousLeftPrimary)
         {
@@ -265,56 +375,145 @@ public sealed class AnatomyViewer : MonoBehaviour
 
         previousLeftPrimary = leftPrimaryPressed;
 
-        if (modelRoot != null &&
-            leftController.TryGetFeatureValue(
-                CommonUsages.primary2DAxis,
-                out Vector2 stick) &&
-            stick.sqrMagnitude > 0.04f)
-        {
-            modelRoot.Rotate(
-                Vector3.up,
-                -stick.x * 90f * Time.deltaTime,
-                Space.World
-            );
+        // --------------------------------------
+        // CONTROLE DIREITO
+        // Gatilho: seleção e interação.
+        // A: seleção e interação.
+        // B: dissecação.
+        // --------------------------------------
 
-            modelRoot.Rotate(
-                Vector3.right,
-                stick.y * 90f * Time.deltaTime,
-                Space.Self
-            );
+        float rightTrigger = OVRInput.Get(
+            OVRInput.Axis1D.PrimaryIndexTrigger,
+            OVRInput.Controller.RTouch
+        );
+
+        bool triggerPressed = rightTrigger > 0.75f;
+
+        if (triggerPressed && !previousTrigger &&
+            TryGetControllerRay(
+                OVRInput.Controller.RTouch,
+                out Ray controllerRay))
+        {
+            if (hudController == null ||
+                !hudController.TryHandleControllerRay(controllerRay))
+            {
+                SelectFromRay(controllerRay);
+            }
+        }
+
+        previousTrigger = triggerPressed;
+
+        // A direito.
+        bool rightPrimaryPressed = OVRInput.Get(
+            OVRInput.Button.One,
+            OVRInput.Controller.RTouch
+        );
+
+        if (rightPrimaryPressed && !previousRightPrimary &&
+            TryGetControllerRay(
+                OVRInput.Controller.RTouch,
+                out Ray selectionRay))
+        {
+            if (hudController == null ||
+                !hudController.TryHandleControllerRay(selectionRay))
+            {
+                SelectFromRay(selectionRay);
+            }
+        }
+
+        previousRightPrimary = rightPrimaryPressed;
+
+        // B direito.
+        bool rightSecondaryPressed = OVRInput.Get(
+            OVRInput.Button.Two,
+            OVRInput.Controller.RTouch
+        );
+
+        if (rightSecondaryPressed && !previousRightSecondary)
+        {
+            ToggleDissection();
+        }
+
+        previousRightSecondary = rightSecondaryPressed;
+
+        // --------------------------------------
+        // ANALÓGICO DIREITO
+        // Sem gatilho: rotação.
+        // Com gatilho: zoom.
+        // --------------------------------------
+
+        Vector2 rightStick = OVRInput.Get(
+            OVRInput.Axis2D.PrimaryThumbstick,
+            OVRInput.Controller.RTouch
+        );
+
+        if (modelRoot != null &&
+            !controllerDragging &&
+            rightStick.sqrMagnitude > 0.01f)
+        {
+            if (triggerPressed)
+            {
+                ScaleModel(
+                    rightStick.y * 1.5f * Time.deltaTime
+                );
+            }
+            else
+            {
+                modelRoot.Rotate(
+                    Vector3.up,
+                    -rightStick.x * 90f * Time.deltaTime,
+                    Space.World
+                );
+
+                modelRoot.Rotate(
+                    Vector3.right,
+                    rightStick.y * 90f * Time.deltaTime,
+                    Space.Self
+                );
+            }
         }
     }
+
+    // ==========================================
+    // RAY DOS CONTROLES META XR
+    // ==========================================
 
     private bool TryGetControllerRay(
-        InputDevice controller,
+        OVRInput.Controller controller,
         out Ray controllerRay)
     {
-        if (controller.TryGetFeatureValue(
-                CommonUsages.devicePosition,
-                out Vector3 position) &&
-            controller.TryGetFeatureValue(
-                CommonUsages.deviceRotation,
-                out Quaternion rotation))
+        Vector3 position =
+            OVRInput.GetLocalControllerPosition(controller);
+
+        Quaternion rotation =
+            OVRInput.GetLocalControllerRotation(controller);
+
+        Vector3 worldPosition = trackingOrigin != null
+            ? trackingOrigin.TransformPoint(position)
+            : position;
+
+        Quaternion worldRotation = trackingOrigin != null
+            ? trackingOrigin.rotation * rotation
+            : rotation;
+
+        if (rotation == Quaternion.identity &&
+            position == Vector3.zero)
         {
-            Vector3 worldPosition = trackingOrigin != null
-                ? trackingOrigin.TransformPoint(position)
-                : position;
-
-            Quaternion worldRotation = trackingOrigin != null
-                ? trackingOrigin.rotation * rotation
-                : rotation;
-
-            controllerRay = new Ray(
-                worldPosition,
-                worldRotation * Vector3.forward
-            );
-
-            return true;
+            controllerRay = default;
+            return false;
         }
 
-        controllerRay = default;
-        return false;
+        controllerRay = new Ray(
+            worldPosition,
+            worldRotation * Vector3.forward
+        );
+
+        return true;
     }
+
+    // ==========================================
+    // SELEÇÃO ANATÔMICA
+    // ==========================================
 
     private void SelectFromRay(Ray ray)
     {
@@ -348,6 +547,10 @@ public sealed class AnatomyViewer : MonoBehaviour
         RefreshInformation();
     }
 
+    // ==========================================
+    // DISSECAÇÃO E ISOLAMENTO
+    // ==========================================
+
     private void ToggleDissection()
     {
         dissected = !dissected;
@@ -363,6 +566,7 @@ public sealed class AnatomyViewer : MonoBehaviour
     private void ToggleIsolation()
     {
         isolated = !isolated;
+
         ApplyIsolation();
         RefreshModeText();
     }
@@ -374,6 +578,10 @@ public sealed class AnatomyViewer : MonoBehaviour
             part.SetVisible(!isolated || part == selectedPart);
         }
     }
+
+    // ==========================================
+    // ZOOM E RESTAURAÇÃO
+    // ==========================================
 
     private void ScaleModel(float amount)
     {
@@ -395,10 +603,14 @@ public sealed class AnatomyViewer : MonoBehaviour
         isolated = false;
         zoomFactor = 1f;
 
+        mouseDragging = false;
+        controllerDragging = false;
+
         if (modelRoot != null)
         {
             modelRoot.localScale = initialScale;
             modelRoot.localRotation = initialRotation;
+            modelRoot.localPosition = initialPosition;
         }
 
         foreach (AnatomicalPart part in parts)
@@ -410,6 +622,10 @@ public sealed class AnatomyViewer : MonoBehaviour
         RefreshInformation();
         RefreshModeText();
     }
+
+    // ==========================================
+    // INFORMAÇÕES DA INTERFACE
+    // ==========================================
 
     private void RefreshInformation()
     {

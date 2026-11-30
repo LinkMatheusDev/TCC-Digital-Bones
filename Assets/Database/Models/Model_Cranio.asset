@@ -14,9 +14,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::AnatomyModelDefinition
   modelId: cranio
   displayName: "Cr\xE2nio"
-  species: 
-  bone: 
-  description: 
+  species: Canis lupus familiaris
+  bone: "Cr\xE2nio"
+  description: "Modelo 3D do cr\xE2nio. Estrutura \xF3ssea que protege o enc\xE9falo
+    e abriga \xF3rg\xE3os dos sentidos. Tamb\xE9m forma parte das cavidades nasal
+    e oral, al\xE9m de servir de suporte para estruturas importantes da cabe\xE7a.
+    A esp\xE9cie deste esp\xE9cime \xE9 a Canis lupus familiaris, o c\xE3o dom\xE9stico."
   modelPrefab: {fileID: 3467799575086292625, guid: 8c1136da53e221f4ab2d5b564c101cc4, type: 3}
   physicalDimensionsMillimeters: {x: 0, y: 0, z: 0}
   sourceStudyId: 

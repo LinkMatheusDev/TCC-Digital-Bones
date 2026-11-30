@@ -1,0 +1,1 @@
+C:\Projetos\TCC-Digital-Bones\Library\Bee\Android\Prj\IL2CPP\Gradle\unityLibrary\build\intermediates\cxx\RelWithDebInfo\4i6i6z6x\obj\arm64-v8a
